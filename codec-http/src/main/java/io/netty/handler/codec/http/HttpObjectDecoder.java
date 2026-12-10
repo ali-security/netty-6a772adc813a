@@ -1091,7 +1091,7 @@ public abstract class HttpObjectDecoder extends ByteToMessageDecoder {
         private final AppendableCharSequence seq;
         private final int maxLength;
         int size;
-        private Runnable strictCRLFCheck;
+        Runnable strictCRLFCheck;
         private boolean previousByteWasCR;
 
         HeaderParser(AppendableCharSequence seq, int maxLength) {
@@ -1174,7 +1174,15 @@ public abstract class HttpObjectDecoder extends ByteToMessageDecoder {
         public boolean process(byte value) throws Exception {
             if (currentState == State.SKIP_CONTROL_CHARS) {
                 char c = (char) (value & 0xFF);
-                if (Character.isISOControl(c) || Character.isWhitespace(c)) {
+                if (strictCRLFCheck != null) {
+                    if (c == HttpConstants.CR || c == HttpConstants.LF) {
+                        increaseCount();
+                        return true;
+                    }
+                    if (Character.isISOControl(c)) {
+                        strictCRLFCheck.run();
+                    }
+                } else if (Character.isISOControl(c) || Character.isWhitespace(c)) {
                     increaseCount();
                     return true;
                 }
