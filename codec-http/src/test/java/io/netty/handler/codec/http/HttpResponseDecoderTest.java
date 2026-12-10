@@ -22,6 +22,8 @@ import io.netty.handler.codec.DecoderResult;
 import io.netty.handler.codec.PrematureChannelClosureException;
 import io.netty.util.CharsetUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
@@ -1058,6 +1060,50 @@ public class HttpResponseDecoderTest {
         HttpContent content = channel.readInbound();
         assertTrue(content.decoderResult().isFailure());
         assertThat(content.decoderResult().cause(), instanceOf(NumberFormatException.class));
+        assertFalse(channel.finish());
+    }
+
+    @ParameterizedTest(name = "[{index}] '{arguments}'")
+    @ValueSource(strings = {
+        "",
+        "5 ",
+        " 5",
+        "5 c",
+        "5 x",
+        "5 c;foo=bar",
+        "  5 c",
+        "  5 x",
+        "  5 c;foo=bar",
+    })
+    public void mustRejectChunkSizeWithIllegalWhitespaceOrExtraTokens(String chunkSizeLine) {
+        String responseStr = "HTTP/1.1 200 OK\r\n" +
+            "Transfer-Encoding: chunked\r\n" +
+            "\r\n" +
+            chunkSizeLine + "\r\n" + // malformed chunk size
+            "GPOST\r\n" +
+            "0\r\n" +
+            "\r\n" +
+            "HTTP/1.1 200 smuggled\r\n" +
+            "Host: example\r\n" +
+            "\r\n";
+
+        EmbeddedChannel channel = new EmbeddedChannel(new HttpResponseDecoder());
+        assertTrue(channel.writeInbound(Unpooled.copiedBuffer(responseStr, CharsetUtil.US_ASCII)));
+
+        // The response headers parse fine.
+        HttpResponse response = channel.readInbound();
+        assertTrue(response.decoderResult().isSuccess());
+        assertEquals(HttpVersion.HTTP_1_1, response.protocolVersion());
+        assertEquals(HttpResponseStatus.OK, response.status());
+
+        // But the malformed chunk-size line must be rejected, not truncated at the whitespace.
+        HttpContent content = channel.readInbound();
+        assertTrue(content.decoderResult().isFailure());
+        org.assertj.core.api.Assertions.assertThat(content.decoderResult().cause())
+                .hasMessageContaining("chunk size");
+        content.release();
+
+        // Nothing after the failed chunk may be surfaced as a second, smuggled response.
         assertFalse(channel.finish());
     }
 
